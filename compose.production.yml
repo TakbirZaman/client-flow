@@ -1,0 +1,107 @@
+x-app-env: &app-env
+  NODE_ENV: production
+  APP_URL: https://${APP_HOST:?Set APP_HOST}
+  AUTH_TRUST_HOST: 'true'
+  AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET}
+  FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:?Set FIELD_ENCRYPTION_KEY}
+  DATABASE_URL: postgresql://clientflow_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}@postgres:5432/clientflow
+  DIRECT_URL: postgresql://clientflow_app:${APP_DB_PASSWORD}@postgres:5432/clientflow
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+  UPLOAD_DIR: /app/var/uploads
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+  SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+  QUICKBOOKS_CLIENT_ID: ${QUICKBOOKS_CLIENT_ID:-}
+  QUICKBOOKS_CLIENT_SECRET: ${QUICKBOOKS_CLIENT_SECRET:-}
+  QUICKBOOKS_ENV: ${QUICKBOOKS_ENV:-sandbox}
+  XERO_CLIENT_ID: ${XERO_CLIENT_ID:-}
+  XERO_CLIENT_SECRET: ${XERO_CLIENT_SECRET:-}
+  CALENDLY_CLIENT_ID: ${CALENDLY_CLIENT_ID:-}
+  CALENDLY_CLIENT_SECRET: ${CALENDLY_CLIENT_SECRET:-}
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: clientflow
+      POSTGRES_USER: clientflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U clientflow -d clientflow']
+      interval: 10s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: [sh, -c, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 10s
+      retries: 10
+  migrate:
+    build: { context: ., target: tools }
+    environment:
+      <<: *app-env
+      DIRECT_URL: postgresql://clientflow:${POSTGRES_PASSWORD}@postgres:5432/clientflow
+    command: [npm, run, db:deploy]
+    depends_on:
+      postgres: { condition: service_healthy }
+  web:
+    build: { context: ., target: run }
+    restart: unless-stopped
+    environment: *app-env
+    volumes: [uploads:/app/var/uploads]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt: [no-new-privileges:true]
+  worker:
+    build: { context: ., target: tools }
+    restart: unless-stopped
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, scripts/check-worker.mjs]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt: [no-new-privileges:true]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      APP_HOST: ${APP_HOST}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
+    ports: ['80:80', '443:443']
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/portal-domains:/etc/caddy/portal-domains:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [web]
+volumes:
+  pgdata:
+  redisdata:
+  uploads:
+  caddydata:
+  caddyconfig:

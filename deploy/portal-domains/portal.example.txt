@@ -1,0 +1,14 @@
+# After verifying this hostname in ClientFlow, copy this file to your-domain.caddy,
+# replace the hostname, and restart Caddy. Only .caddy files are imported.
+portal.your-agency.example {
+  encode zstd gzip
+  @portal path /portal/* /_next/* /favicon.ico
+  handle @portal {
+    reverse_proxy web:3000 {
+      header_up X-Forwarded-For {remote_host}
+      header_up X-Real-IP {remote_host}
+      header_up X-Forwarded-Host {host}
+    }
+  }
+  handle { respond "Not found" 404 }
+}

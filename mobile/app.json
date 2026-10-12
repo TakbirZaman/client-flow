@@ -1,0 +1,1 @@
+{"expo":{"name":"ClientFlow","slug":"clientflow","version":"0.1.0","orientation":"portrait","ios":{"bundleIdentifier":"com.clientflow.mobile"},"android":{"package":"com.clientflow.mobile"},"plugins":["expo-secure-store"]}}

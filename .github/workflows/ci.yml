@@ -1,0 +1,63 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: clientflow, POSTGRES_PASSWORD: clientflow, POSTGRES_DB: clientflow }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U clientflow" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    env:
+      NODE_ENV: test
+      AUTH_TRUST_HOST: 'true'
+      APP_URL: http://localhost:3000
+      DIRECT_URL: postgresql://clientflow:clientflow@localhost:5432/clientflow
+      DATABASE_URL: postgresql://clientflow_app:clientflow_app@localhost:5432/clientflow
+      REDIS_URL: redis://localhost:6379
+      AUTH_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
+      FIELD_ENCRYPTION_KEY: BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+      STRIPE_SECRET_KEY: sk_test_ci
+      STRIPE_WEBHOOK_SECRET: whsec_ci
+      RESEND_API_KEY: re_ci
+      EMAIL_FROM: ci@example.com
+      S3_BUCKET: ci
+      ANTHROPIC_API_KEY: sk-ant-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Create restricted app role
+        run: psql "$DIRECT_URL" -f docker/postgres/init.sql
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: '${{ secrets.GITHUB_TOKEN }}' }
+      - run: npm audit --omit=dev --audit-level=critical
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:database
+      - name: Migrations apply cleanly, then RLS
+        run: npx prisma migrate deploy && npm run db:rls
+      - name: Integration tests (tenant isolation)
+        run: npm run test:integration
+      - name: Mobile typecheck
+        run: cd mobile && npm ci && npm run typecheck
+      - run: npm run build
+      - name: E2E smoke
+        run: |
+          npx playwright install --with-deps chromium
+          npm run db:seed
+          npm run start &
+          npx wait-on http://localhost:3000/login
+          E2E_BASE_URL=http://localhost:3000 npm run test:e2e

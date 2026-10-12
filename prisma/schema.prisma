@@ -1,0 +1,564 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+  FINANCE
+}
+
+enum Plan {
+  SOLO
+  TEAM
+  AGENCY
+  ENTERPRISE
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  VIEWED
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  DECLINED
+}
+
+// ---------- Identity & tenancy (not RLS-scoped; guarded in the service layer) ----------
+
+model User {
+  id              String         @id @default(cuid())
+  email           String         @unique
+  name            String?
+  passwordHash    String?
+  emailVerifiedAt DateTime?
+  totpSecretEnc   String? // AES-256-GCM, set during setup
+  totpEnabledAt   DateTime? // null while setup is pending
+  totpLastStep    Int? // last accepted 30s step; blocks code replay
+  createdAt       DateTime       @default(now())
+  recoveryCodes   RecoveryCode[]
+  memberships     Membership[]
+  assignedTasks   Task[]         @relation("TaskAssignee")
+  timeEntries     TimeEntry[]
+  comments        Comment[]
+}
+
+model RecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+}
+
+model Workspace {
+  id               String       @id @default(cuid())
+  name             String
+  slug             String       @unique
+  plan             Plan         @default(SOLO)
+  stripeCustomerId String?
+  stripeAccountId  String?      @unique // Connect Express account that receives client payments
+  stripeOnboarded  Boolean      @default(false)
+  brandingJson     Json?
+  invoiceCounter   Int          @default(0)
+  defaultRateCents Int? // hourly rate applied to time entries that don't carry their own
+  createdAt        DateTime     @default(now())
+  memberships      Membership[]
+  invitations      Invitation[]
+  clients          Client[]
+  projects         Project[]
+  invoices         Invoice[]
+  proposals        Proposal[]
+}
+
+model Membership {
+  id                  String    @id @default(cuid())
+  userId              String
+  workspaceId         String
+  role                Role
+  costCurrency        String    @default("USD")
+  costRateCents       Int       @default(0)
+  weeklyCapacityHours Int       @default(40)
+  createdAt           DateTime  @default(now())
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+model Invitation {
+  id          String    @id @default(cuid())
+  workspaceId String
+  email       String
+  role        Role      @default(MEMBER)
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, email])
+}
+
+// Cross-tenant lookup tables (resolved BEFORE a workspace context exists).
+// They store only hashes of high-entropy secrets.
+model ApiKey {
+  id          String    @id @default(cuid())
+  workspaceId String
+  name        String
+  prefix      String
+  keyHash     String    @unique
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId])
+}
+
+model PortalLink {
+  id          String   @id @default(cuid())
+  workspaceId String
+  clientId    String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, clientId])
+}
+
+model Domain {
+  id                String    @id @default(cuid())
+  workspaceId       String
+  hostname          String    @unique
+  verificationToken String    @default(cuid())
+  verifiedAt        DateTime?
+  createdAt         DateTime  @default(now())
+}
+
+// ---------- Tenant-owned tables (all carry workspaceId, all RLS-protected) ----------
+
+model Client {
+  id           String     @id @default(cuid())
+  workspaceId  String
+  name         String
+  billingEmail String
+  currency     String     @default("USD")
+  taxIdEnc     String? // AES-256-GCM ciphertext, see lib/crypto.ts
+  deletedAt    DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  workspace    Workspace  @relation(fields: [workspaceId], references: [id])
+  contacts     Contact[]
+  projects     Project[]
+  invoices     Invoice[]
+  proposals    Proposal[]
+
+  @@index([workspaceId, deletedAt, createdAt])
+}
+
+model Contact {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  clientId     String
+  name         String
+  email        String
+  portalAccess Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  client       Client   @relation(fields: [clientId], references: [id])
+
+  @@index([workspaceId, clientId])
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  workspaceId String
+  clientId    String
+  name        String
+  status      ProjectStatus @default(ACTIVE)
+  budgetCents Int?
+  dueDate     DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id])
+  client      Client        @relation(fields: [clientId], references: [id])
+  tasks       Task[]
+  files       File[]
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, clientId])
+}
+
+model Task {
+  id          String      @id @default(cuid())
+  workspaceId String
+  projectId   String
+  assigneeId  String?
+  title       String
+  status      TaskStatus  @default(TODO)
+  priority    Priority    @default(MEDIUM)
+  dueDate     DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  project     Project     @relation(fields: [projectId], references: [id])
+  assignee    User?       @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  timeEntries TimeEntry[]
+  comments    Comment[]
+
+  @@index([workspaceId, projectId, status])
+}
+
+model Comment {
+  id          String   @id @default(cuid())
+  workspaceId String
+  taskId      String
+  authorId    String
+  body        String
+  createdAt   DateTime @default(now())
+  task        Task     @relation(fields: [taskId], references: [id])
+  author      User     @relation(fields: [authorId], references: [id])
+
+  @@index([workspaceId, taskId])
+}
+
+model TimeEntry {
+  id          String   @id @default(cuid())
+  workspaceId String
+  taskId      String
+  userId      String
+  startedAt   DateTime
+  durationSec Int
+  billable    Boolean  @default(true)
+  rateCents   Int?
+  createdAt   DateTime @default(now())
+  task        Task     @relation(fields: [taskId], references: [id])
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([workspaceId, startedAt])
+  @@index([workspaceId, taskId])
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  workspaceId   String
+  clientId      String
+  number        String
+  status        InvoiceStatus @default(DRAFT)
+  issueDate     DateTime      @default(now())
+  dueDate       DateTime
+  currency      String        @default("USD")
+  subtotalCents Int           @default(0)
+  taxCents      Int           @default(0)
+  totalCents    Int
+  notes         String?
+  sentAt        DateTime?
+  paidAt        DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  workspace     Workspace     @relation(fields: [workspaceId], references: [id])
+  client        Client        @relation(fields: [clientId], references: [id])
+  items         InvoiceItem[]
+  payments      Payment[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status, dueDate])
+  @@index([workspaceId, clientId])
+}
+
+model InvoiceItem {
+  id             String  @id @default(cuid())
+  workspaceId    String
+  invoiceId      String
+  description    String
+  quantity       Float
+  unitPriceCents Int
+  taxRateBps     Int     @default(0)
+  invoice        Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, invoiceId])
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  workspaceId           String
+  invoiceId             String
+  stripePaymentIntentId String        @unique
+  amountCents           Int
+  status                PaymentStatus @default(PENDING)
+  createdAt             DateTime      @default(now())
+  invoice               Invoice       @relation(fields: [invoiceId], references: [id])
+
+  @@index([workspaceId, invoiceId])
+}
+
+model Proposal {
+  id          String         @id @default(cuid())
+  workspaceId String
+  clientId    String
+  title       String
+  status      ProposalStatus @default(DRAFT)
+  contentJson Json // { sections, items }, immutable once sent
+  currency    String         @default("USD")
+  totalCents  Int            @default(0)
+  sentAt      DateTime?
+  createdAt   DateTime       @default(now())
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id])
+  client      Client         @relation(fields: [clientId], references: [id])
+  contract    Contract?
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, clientId])
+}
+
+model Contract {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  proposalId     String    @unique
+  documentUrl    String?
+  documentHash   String? // SHA-256 of the exact content that was signed
+  signerName     String?
+  signerEmail    String?
+  signedAt       DateTime?
+  auditTrailJson Json?
+  proposal       Proposal  @relation(fields: [proposalId], references: [id])
+
+  @@index([workspaceId])
+}
+
+// Cross-tenant lookup (resolved before a workspace context exists). Stores only a hash.
+model SigningLink {
+  id          String   @id @default(cuid())
+  workspaceId String
+  proposalId  String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, proposalId])
+}
+
+enum AutomationTrigger {
+  INVOICE_OVERDUE
+  INVOICE_PAID
+  PROPOSAL_ACCEPTED
+}
+
+model Automation {
+  id             String            @id @default(cuid())
+  workspaceId    String
+  name           String
+  trigger        AutomationTrigger
+  conditionsJson Json
+  actionsJson    Json
+  enabled        Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  runs           AutomationRun[]
+
+  @@index([workspaceId, trigger, enabled])
+}
+
+// One row per (automation, entity): the unique key is what makes automations fire at most once
+// per invoice/proposal, even if the event is delivered twice.
+model AutomationRun {
+  id           String     @id @default(cuid())
+  workspaceId  String
+  automationId String
+  entityId     String
+  actions      Int        @default(0)
+  createdAt    DateTime   @default(now())
+  automation   Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+
+  @@unique([automationId, entityId])
+  @@index([workspaceId, createdAt])
+}
+
+model File {
+  id          String   @id @default(cuid())
+  workspaceId String
+  projectId   String?
+  filename    String   @default("attachment")
+  storageKey  String
+  size        Int
+  mimeType    String
+  createdAt   DateTime @default(now())
+  project     Project? @relation(fields: [projectId], references: [id])
+
+  @@index([workspaceId, projectId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  workspaceId String
+  actorId     String?
+  action      String
+  entity      String
+  entityId    String
+  metadata    Json?
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, entity, entityId])
+}
+
+model AiUsage {
+  id          String   @id @default(cuid())
+  workspaceId String
+  feature     String
+  tokensIn    Int
+  tokensOut   Int
+  costCents   Int
+  costMicros  Int      @default(0) // exact cost in millionths of a USD; budgets use this
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+}
+
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  key          String
+  requestHash  String
+  responseJson Json
+  createdAt    DateTime @default(now())
+
+  @@unique([workspaceId, key])
+}
+
+model CapacityAllocation {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  projectId   String
+  weekStart   DateTime @db.Date
+  hours       Int
+
+  @@unique([workspaceId, userId, projectId, weekStart])
+  @@index([workspaceId, weekStart])
+}
+
+model Integration {
+  id          String    @id @default(cuid())
+  workspaceId String
+  provider    String
+  tokenEnc    String
+  refreshEnc  String?
+  expiresAt   DateTime?
+  accountId   String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, provider])
+}
+
+model OAuthState {
+  id          String   @id
+  workspaceId String
+  userId      String
+  provider    String
+  verifier    String
+  expiresAt   DateTime
+}
+
+model WebhookEndpoint {
+  id          String   @id @default(cuid())
+  workspaceId String
+  url         String
+  secretEnc   String
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId])
+}
+
+model Outbox {
+  id          String    @id @default(cuid())
+  workspaceId String
+  kind        String
+  payload     Json
+  attempts    Int       @default(0)
+  availableAt DateTime  @default(now())
+  completedAt DateTime?
+  error       String?
+  dedupeKey   String    @unique
+  createdAt   DateTime  @default(now())
+
+  @@index([workspaceId, completedAt, availableAt])
+}
+
+model Template {
+  id          String   @id @default(cuid())
+  workspaceId String
+  title       String
+  contentJson Json
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId])
+}
+
+// Explicitly published copies only. No private template is exposed through this table.
+model MarketplaceTemplate {
+  id                   String   @id @default(cuid())
+  publisherWorkspaceId String
+  title                String
+  contentJson          Json
+  createdAt            DateTime @default(now())
+}
+
+// Cross-tenant identity lookup; token hashes only, current membership checked on each request.
+model MobileSession {
+  id          String   @id @default(cuid())
+  userId      String
+  workspaceId String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+}

@@ -1,0 +1,17 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.tsbuildinfo
+next-env.d.ts
+test-results
+playwright-report
+
+# Private upload bytes and native build outputs
+var/
+mobile/node_modules/
+mobile/.expo/
+mobile/android/
+mobile/ios/
