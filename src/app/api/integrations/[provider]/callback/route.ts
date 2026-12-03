@@ -9,7 +9,7 @@ export async function GET(
   { params }: { params: Promise<{ provider: string }> },
 ) {
   const u = new URL(r.url);
-  const callback = z.object({ state: z.string().length(43).regex(/^[A-Za-z0-9_-]+$/), code: z.string().min(1).max(4096), realmId: z.string().regex(/^\\d{1,32}$/).optional() }).safeParse({ state: u.searchParams.get('state'), code: u.searchParams.get('code'), realmId: u.searchParams.get('realmId') ?? undefined });
+  const callback = z.object({ state: z.string().length(43).regex(/^[A-Za-z0-9_-]+$/), code: z.string().min(1).max(4096), realmId: z.string().regex(/^\d{1,32}$/).optional() }).safeParse({ state: u.searchParams.get('state'), code: u.searchParams.get('code'), realmId: u.searchParams.get('realmId') ?? undefined });
   try {
     if (!callback.success) throw new Error('Invalid OAuth callback parameters');
     await finishOAuth(
