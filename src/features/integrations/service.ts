@@ -21,6 +21,7 @@ export async function startOAuth(ctx: WorkspaceContext, p: Provider) {
   const c = credentials(p);
   if (!c.id || !c.secret)
     throw conflict("Provider credentials are not configured");
+  await prisma.oAuthState.deleteMany({ where: { expiresAt: { lte: new Date() } } });
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   await prisma.oAuthState.create({
