@@ -4,7 +4,6 @@ import { finishOAuth } from "@/features/integrations/service";
 import { providerSchema } from "@/features/integrations/providers";
 import { getConfig } from "@/lib/config";
 import { z } from "zod";
-import { z } from "zod";
 export async function GET(
   r: Request,
   { params }: { params: Promise<{ provider: string }> },
