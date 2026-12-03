@@ -7,7 +7,7 @@ export interface ProviderRecord {
   status: string;
 }
 const obj = (v: unknown): Record<string, unknown> =>
-  z.record(z.unknown()).safeParse(v).data ?? {};
+  z.record(z.string(), z.unknown()).safeParse(v).data ?? {};
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const text = (v: unknown): string =>
   typeof v === "string" || typeof v === "number" ? String(v) : "";
