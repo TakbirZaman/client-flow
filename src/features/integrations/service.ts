@@ -101,7 +101,13 @@ export async function finishOAuth(
   )
     throw forbidden("Invalid or expired authorization state");
   const claimed = await prisma.oAuthState.deleteMany({
-    where: { id: state, expiresAt: { gt: new Date() } },
+    where: {
+      id: state,
+      workspaceId: ctx.workspaceId,
+      userId: ctx.userId,
+      provider: p,
+      expiresAt: { gt: new Date() },
+    },
   });
   if (!claimed.count) throw forbidden("Authorization already used");
   const t = await tokens(p, {
