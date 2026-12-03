@@ -76,6 +76,7 @@ async function tokens(p: Provider, params: Record<string, string>) {
     body,
     signal: AbortSignal.timeout(10000),
     cache: "no-store",
+    redirect: "error",
   });
   if (!res.ok) throw conflict(`Provider token exchange failed (${res.status})`);
   const raw: unknown = await res.json();
@@ -126,6 +127,7 @@ export async function finishOAuth(
       headers: { Authorization: `Bearer ${t.access_token}` },
       signal: AbortSignal.timeout(10000),
       cache: "no-store",
+      redirect: "error",
     });
     if (!r.ok) throw conflict("Could not retrieve Xero organisations");
     const tenants = z
@@ -206,6 +208,7 @@ async function providerRequest(
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
+    redirect: "error",
   });
   if (!r.ok) throw conflict(`Provider request failed (${r.status})`);
   const value: unknown = await r.json();
