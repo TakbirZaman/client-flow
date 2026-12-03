@@ -21,6 +21,7 @@ export async function startOAuth(ctx: WorkspaceContext, p: Provider) {
   const c = credentials(p);
   if (!c.id || !c.secret)
     throw conflict("Provider credentials are not configured");
+  await prisma.oAuthState.deleteMany({ where: { expiresAt: { lte: new Date() } } });
   const state = randomBytes(32).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   await prisma.oAuthState.create({
@@ -75,6 +76,7 @@ async function tokens(p: Provider, params: Record<string, string>) {
     body,
     signal: AbortSignal.timeout(10000),
     cache: "no-store",
+    redirect: "error",
   });
   if (!res.ok) throw conflict(`Provider token exchange failed (${res.status})`);
   const raw: unknown = await res.json();
@@ -101,7 +103,13 @@ export async function finishOAuth(
   )
     throw forbidden("Invalid or expired authorization state");
   const claimed = await prisma.oAuthState.deleteMany({
-    where: { id: state, expiresAt: { gt: new Date() } },
+    where: {
+      id: state,
+      workspaceId: ctx.workspaceId,
+      userId: ctx.userId,
+      provider: p,
+      expiresAt: { gt: new Date() },
+    },
   });
   if (!claimed.count) throw forbidden("Authorization already used");
   const t = await tokens(p, {
@@ -119,6 +127,7 @@ export async function finishOAuth(
       headers: { Authorization: `Bearer ${t.access_token}` },
       signal: AbortSignal.timeout(10000),
       cache: "no-store",
+      redirect: "error",
     });
     if (!r.ok) throw conflict("Could not retrieve Xero organisations");
     const tenants = z
@@ -199,6 +208,7 @@ async function providerRequest(
     ...(body ? { body: JSON.stringify(body) } : {}),
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
+    redirect: "error",
   });
   if (!r.ok) throw conflict(`Provider request failed (${r.status})`);
   const value: unknown = await r.json();

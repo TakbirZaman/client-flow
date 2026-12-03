@@ -1,8 +1,9 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { formString, runAction } from "@/lib/action";
 import { requireContext } from "@/lib/session";
-import { disconnect, slackMessage, selectXeroTenant } from "./service";
+import { disconnect, slackMessage, selectXeroTenant, startOAuth } from "./service";
 import { providerSchema } from "./providers";
 import type { ActionState } from "@/types";
 export async function disconnectAction(_p: ActionState, d: FormData) {
@@ -27,4 +28,11 @@ export async function xeroAction(_p: ActionState, d: FormData) {
     revalidatePath("/settings/integrations");
     return undefined;
   });
+}
+
+export async function connectIntegrationAction(formData: FormData): Promise<void> {
+  const ctx = await requireContext();
+  const provider = providerSchema.parse(formString(formData, "provider"));
+  const authorizationUrl = await startOAuth(ctx, provider);
+  redirect(authorizationUrl);
 }

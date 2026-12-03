@@ -37,7 +37,7 @@
     "bullmq": "5.81.5",
     "clsx": "2.1.1",
     "ioredis": "5.11.1",
-    "next": "15.5.27",
+    "next": "15.5.29",
     "next-auth": "5.0.0-beta.32",
     "pdf-lib": "1.17.1",
     "pino": "9.5.0",
@@ -45,7 +45,7 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "stripe": "17.3.1",
-    "zod": "3.25.76",
+    "zod": "4.6.7",
     "zustand": "5.0.0"
   },
   "devDependencies": {
@@ -57,7 +57,7 @@
     "@types/react-dom": "18.3.1",
     "autoprefixer": "10.4.20",
     "eslint": "8.57.1",
-    "eslint-config-next": "15.5.27",
+    "eslint-config-next": "15.5.29",
     "pino-pretty": "11.3.0",
     "postcss": "8.5.23",
     "prisma": "5.22.0",

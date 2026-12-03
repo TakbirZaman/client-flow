@@ -19,6 +19,7 @@ import {
   disconnectAction,
   slackAction,
   xeroAction,
+  connectIntegrationAction,
 } from "@/features/integrations/actions";
 export default async function Integrations({
   searchParams,
@@ -76,12 +77,12 @@ export default async function Integrations({
                     : "Administrator setup required"}
               </p>
               {c.id && c.secret && (
-                <a
-                  className="text-brand-600 underline"
-                  href={`/api/integrations/${p}/connect`}
-                >
-                  {row ? "Reconnect" : "Connect account"}
-                </a>
+                <form action={connectIntegrationAction}>
+                  <input type="hidden" name="provider" value={p} />
+                  <button type="submit" className="text-brand-600 underline">
+                    {row ? "Reconnect" : "Connect account"}
+                  </button>
+                </form>
               )}
               {row && (
                 <>

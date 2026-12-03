@@ -25,7 +25,7 @@ export const signSchema = z.object({
   signerName: z.string().trim().min(2).max(120),
   signerEmail: z.string().trim().toLowerCase().email(),
   consent: z.literal(true, {
-    errorMap: () => ({ message: "You must agree to sign electronically" }),
+    error: "You must agree to sign electronically",
   }),
 });
 export type SignInput = z.infer<typeof signSchema>;
