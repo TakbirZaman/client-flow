@@ -24,6 +24,14 @@ const envSchema = z.object({
   ANTHROPIC_API_KEY: z.string().default(""),
   AI_MODEL_FAST: z.string().min(1).optional(),
   AI_MODEL_QUALITY: z.string().min(1).optional(),
+}).superRefine((config, context) => {
+  const appUrl = new URL(config.APP_URL);
+  if (appUrl.username || appUrl.password) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["APP_URL"], message: "must not contain URL credentials" });
+  }
+  if (config.NODE_ENV === "production" && appUrl.protocol !== "https:") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["APP_URL"], message: "must use HTTPS in production" });
+  }
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
